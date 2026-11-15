@@ -33,7 +33,7 @@ class UserService:
         
         try:
             # Check existence inside the transaction to determine if referral is needed and if department is already locked
-            stmt = select(User.id, User.department_id).where(User.telegram_id == telegram_id)
+            stmt = select(User.id, User.department_id, User.invited_by_user_id).where(User.telegram_id == telegram_id)
             result = await conn.execute(stmt)
             existing_user = result.fetchone()
             is_new = existing_user is None
@@ -83,8 +83,12 @@ class UserService:
                 # Fetch existing user explicitly
                 user_row = await self.get_user_by_telegram_id(conn, telegram_id)
 
-            # Handle referral only for NEW users
-            if is_new and user_data.ref_code and user_row:
+            # Link a referrer for a new user, or for someone who joined through a
+            # promo link after the first upsert (invited_by is still empty).
+            needs_referral = bool(user_data.ref_code) and user_row is not None and (
+                is_new or existing_user.invited_by_user_id is None
+            )
+            if needs_referral:
                 from app.services.referral_service import ReferralService
                 await ReferralService().process_referral_on_user_upsert(conn, user_row.id, user_data.ref_code)
 

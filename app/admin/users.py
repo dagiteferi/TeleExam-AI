@@ -62,6 +62,7 @@ async def list_user_departments(
     return [DepartmentListItem(**dict(row)) for row in result.mappings()]
 
 
+@router.get("", response_model=list[PlatformUserResponse], dependencies=[Depends(require_permission("view_users"))])
 @router.get("/", response_model=list[PlatformUserResponse], dependencies=[Depends(require_permission("view_users"))])
 async def get_all_users(
     conn: AsyncConnection = Depends(get_admin_db),

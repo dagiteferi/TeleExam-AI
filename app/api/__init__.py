@@ -13,6 +13,7 @@ from app.api.progress import router as progress_router
 from app.api.bookmarks import router as bookmarks_router
 from app.api.payments import router as payments_router
 from app.api.announcements import router as announcements_router
+from app.api.promo_referral import router as promo_referral_router
 
 # Authenticated API (Requires Bot Headers)
 api_router = APIRouter(
@@ -28,6 +29,7 @@ api_router.include_router(progress_router, tags=["progress"])
 api_router.include_router(bookmarks_router, tags=["bookmarks"])
 api_router.include_router(payments_router, tags=["payments"])
 api_router.include_router(announcements_router, tags=["announcements"])
+api_router.include_router(promo_referral_router, tags=["promo-referral"])
 
 # Public API (No Bot Headers)
 public_api_router = APIRouter(prefix="/api")
