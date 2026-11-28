@@ -37,7 +37,36 @@ class PaymentRequestResponse(BaseModel):
     target_department_name: Optional[str] = None
     amount_birr: Optional[int] = None
     admin_id: Optional[UUID] = None
+    # Admin list only: how many times the user tried to upload again while this was pending
+    blocked_attempts: int = 0
     created_at: datetime
     updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PaymentCheckRequest(BaseModel):
+    kind: str = "pro"
+
+
+class PaymentCheckResponse(BaseModel):
+    """
+    Answer to "may this user upload a receipt now?", asked by the bot before it requests a photo.
+    status: ok | pending_exists | limit_reached | not_allowed
+    """
+    status: str
+    message: Optional[str] = None
+    pending: Optional[PaymentRequestResponse] = None
+
+
+class PaymentEventResponse(BaseModel):
+    id: UUID
+    request_id: Optional[UUID] = None
+    user_id: UUID
+    action: str
+    kind: str
+    actor: str
+    detail: Optional[str] = None
+    created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

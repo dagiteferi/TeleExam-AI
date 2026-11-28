@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     # PRO unlocks all features; the dual fee unlocks a second department for PRO users.
     PRO_PRICE_BIRR: int
     DUAL_DEPT_PRICE_BIRR: int
+    # Payment receipt upload guards (protect storage and the server from upload spam)
+    PAYMENT_MAX_UPLOAD_BYTES: int = 5 * 1024 * 1024
+    PAYMENT_MAX_SUBMISSIONS_PER_DAY: int = 5
     DEFAULT_COMPLETED_SESSION_TTL_SECONDS: int = 3600
 
     QTOKEN_TTL_SECONDS: int = 300

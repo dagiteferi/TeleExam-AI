@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncConnection
-from sqlalchemy import select, update
+from sqlalchemy import select, update, func
 
 from app.admin.deps import require_superadmin, get_admin_db
 from app.db.postgres import db_conn
@@ -18,8 +18,16 @@ from app.core.config import settings
 from app.models.bank_account import BankAccount
 from app.models.department import Department
 from app.models.payment_request import PaymentRequest
+from app.models.payment_request_event import PaymentRequestEvent
 from app.models.user import User
-from app.schemas.payment import BankAccountCreate, BankAccountUpdate, BankAccountResponse, PaymentRequestResponse
+from app.schemas.payment import (
+    BankAccountCreate,
+    BankAccountUpdate,
+    BankAccountResponse,
+    PaymentEventResponse,
+    PaymentRequestResponse,
+)
+from app.services.payment_events import log_payment_event
 from app.core.notify import send_telegram_message
 from app.core.utils import html_name
 from app.db.supabase import get_supabase
@@ -124,6 +132,32 @@ async def get_payment_requests(
     return await _with_labels(conn, requests)
 
 
+@router.get(
+    "/users/{user_id}/events",
+    response_model=list[PaymentEventResponse],
+    dependencies=[Depends(require_superadmin)],
+)
+async def get_user_payment_events(
+    user_id: UUID,
+    conn: AsyncConnection = Depends(get_admin_db),
+    limit: int = 100,
+) -> list[PaymentEventResponse]:
+    """Everything a user did with payments, newest first: uploads, cancels, blocked attempts, decisions."""
+    rows = (
+        await conn.execute(
+            select(PaymentRequestEvent)
+            .where(PaymentRequestEvent.user_id == user_id)
+            .order_by(PaymentRequestEvent.created_at.desc())
+            .limit(min(max(limit, 1), 500))
+        )
+    ).mappings().all()
+    return [PaymentEventResponse(**r) for r in rows]
+
+
+def _actor(admin: dict) -> str:
+    return f"admin:{admin.get('email') or 'unknown'}"
+
+
 RECEIPTS_BUCKET = "payment-receipts"
 
 
@@ -172,17 +206,34 @@ def _amount_birr(kind: str | None) -> int:
 
 
 async def _with_labels(conn: AsyncConnection, requests) -> list[PaymentRequestResponse]:
-    """Adds the expected amount and the dual target department's name to each request."""
+    """Adds the expected amount, the dual target department's name and the blocked re-upload count."""
     dept_ids = {r["target_department_id"] for r in requests if r.get("target_department_id")}
     names: dict = {}
     if dept_ids:
         rows = await conn.execute(select(Department.id, Department.name).where(Department.id.in_(dept_ids)))
         names = {row.id: row.name for row in rows}
+    attempts: dict = {}
+    request_ids = [r["id"] for r in requests]
+    if request_ids:
+        try:
+            async with conn.begin_nested():
+                rows = await conn.execute(
+                    select(PaymentRequestEvent.request_id, func.count())
+                    .where(
+                        PaymentRequestEvent.request_id.in_(request_ids),
+                        PaymentRequestEvent.action == "blocked_pending",
+                    )
+                    .group_by(PaymentRequestEvent.request_id)
+                )
+                attempts = {row[0]: row[1] for row in rows}
+        except Exception as e:  # events table missing (migration not run yet): show the list anyway
+            logger.warning("Could not count blocked payment attempts", error=str(e))
     return [
         PaymentRequestResponse(
             **r,
             target_department_name=names.get(r.get("target_department_id")),
             amount_birr=_amount_birr(r.get("kind")),
+            blocked_attempts=attempts.get(r["id"], 0),
         )
         for r in requests
     ]
@@ -237,6 +288,10 @@ async def approve_payment_request(
         update(PaymentRequest)
         .where(PaymentRequest.id == request_id)
         .values(status="approved", rejection_reason=None, updated_at=now)
+    )
+    await log_payment_event(
+        conn, user_id=user_id, action="approved", kind=kind, request_id=request_id, actor=_actor(admin),
+        detail="Approved after the user cancelled it" if pr["status"] == "cancelled" else None,
     )
 
     # 4. Apply the paid upgrade
@@ -303,6 +358,10 @@ async def reject_payment_request(
         update(PaymentRequest)
         .where(PaymentRequest.id == request_id)
         .values(status="rejected", rejection_reason=reason or None, updated_at=now)
+    )
+    await log_payment_event(
+        conn, user_id=pr["user_id"], action="rejected", kind=pr.get("kind") or "pro", request_id=request_id,
+        actor=_actor(admin), detail=reason or None,
     )
     await conn.commit()
 

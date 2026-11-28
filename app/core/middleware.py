@@ -179,6 +179,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if request.url.path in ["/docs", "/openapi.json", "/metrics"] or request.url.path.startswith("/admin") or request.url.path.startswith("/api/v1/render") or request.url.path.startswith("/api/public"):
             return await call_next(request)
 
+        # Refuse oversized receipt uploads from the header, before the body is read into memory
+        if request.url.path.endswith("/payments/submit"):
+            content_length = request.headers.get("content-length", "")
+            if content_length.isdigit() and int(content_length) > settings.PAYMENT_MAX_UPLOAD_BYTES + 64 * 1024:
+                return JSONResponse(
+                    status_code=413,
+                    content={"error": {"code": "payload_too_large", "message": "Receipt image is too large"}},
+                )
+
         telegram_id = getattr(request.state, "telegram_id", None)
         if not telegram_id:
             return await call_next(request)
