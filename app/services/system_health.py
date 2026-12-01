@@ -256,8 +256,12 @@ async def fetch_bot_health(client: httpx.AsyncClient) -> dict[str, Any] | None:
             headers={"X-Telegram-Secret": settings.telegram_webhook_secret},
             timeout=60.0,  # a sleeping free host can take ~50s to wake
         )
+    except httpx.TimeoutException:
+        return {"ok": False, "error": "No answer within 60 seconds (the host is down or still waking up)."}
+    except httpx.ConnectError:
+        return {"ok": False, "error": "Could not connect to the bot's host."}
     except Exception as e:
-        return {"ok": False, "error": f"unreachable: {e!r}"[:300]}
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
     if resp.status_code == 404:
         return {"ok": False, "error": "missing_endpoint"}
     if resp.status_code == 401:

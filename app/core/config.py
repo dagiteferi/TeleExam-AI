@@ -90,6 +90,19 @@ class Settings(BaseSettings):
         bot_id = token.split(":", 1)[0]
         return int(bot_id) if bot_id.isdigit() else None
 
+    @field_validator("bot_notify_url")
+    @classmethod
+    def _normalize_bot_notify_url(cls, v: str | None) -> str | None:
+        """Accepts the URL pasted without https:// (or with quotes/spaces) instead of failing every call."""
+        if v is None:
+            return None
+        v = v.strip().strip("'\"").strip()
+        if not v:
+            return None
+        if not v.lower().startswith(("http://", "https://")):
+            v = "https://" + v.lstrip("/")
+        return v.rstrip("/")
+
     @field_validator("telegram_webhook_secret", "admin_jwt_secret")
     @classmethod
     def _require_strong_secret(cls, v: str) -> str:
