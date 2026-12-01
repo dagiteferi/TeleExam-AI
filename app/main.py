@@ -13,6 +13,7 @@ from app.admin.payments import router as admin_payments_router
 from app.admin.announcements import router as admin_announcements_router
 from app.admin.settings import router as admin_settings_router
 from app.admin.promo_referrals import router as admin_promo_referrals_router
+from app.admin.system import router as admin_system_router
 from app.core.config import settings
 from app.core.middleware import RequestIdMiddleware, BotAuthMiddleware, RateLimitMiddleware, request_id_context, telegram_id_context
 from app.db.redis import init_redis, close_redis
@@ -80,6 +81,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_announcements_router, prefix="/admin", tags=["Admin Announcements"])
     app.include_router(admin_settings_router, prefix="/admin", tags=["Admin Settings"])
     app.include_router(admin_promo_referrals_router, prefix="/admin", tags=["Admin Promo Referrals"])
+    app.include_router(admin_system_router, prefix="/admin", tags=["Admin System Health"])
     return app
 
 

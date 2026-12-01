@@ -73,6 +73,16 @@ class Settings(BaseSettings):
     # instead of calling api.telegram.org directly — needed on Hugging Face, which blocks Telegram.
     bot_notify_url: str | None = None
 
+    # Admin "System Health" page. Free-plan limits it compares usage against, and optional
+    # API keys for the hosting providers (each card says what it needs when one is missing).
+    supabase_db_limit_mb: int = 500
+    supabase_storage_limit_mb: int = 1024
+    render_free_hours: int = 750
+    render_api_key: str | None = None
+    upstash_email: str | None = None
+    upstash_api_key: str | None = None
+    upstash_free_monthly_commands: int = 500_000
+
     @property
     def telegram_bot_id(self) -> int | None:
         """Numeric id of this backend's bot (the part of TELEGRAM_BOT_TOKEN before ':')."""
