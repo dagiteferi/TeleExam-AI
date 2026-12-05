@@ -175,3 +175,12 @@ async def test_admin_hide_unlock_and_stats(conn):
     assert {t.title for t in listed} == {"Renamed", "Second topic", "Third topic", "Asked once"}
     stats = await mr.admin_stats(conn)
     assert stats.hidden_topics >= 1 and stats.by_department.get("Dept D") == 2
+
+
+async def test_addon_can_only_be_given_to_pro(conn):
+    await _world(conn)
+    free_tg = await conn.scalar(select(User.telegram_id).where(~User.is_pro, ~User.is_full_access).limit(1))
+    with pytest.raises(HTTPException) as err:
+        await mr.admin_set_unlock(conn, free_tg, True)
+    assert err.value.detail["error"]["code"] == "pro_required"
+    assert await mr.admin_set_unlock(conn, free_tg, False)                 # removing is always allowed

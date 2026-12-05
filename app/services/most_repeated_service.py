@@ -377,10 +377,18 @@ def _short(text: str | None) -> str:
 
 
 async def admin_set_unlock(conn: AsyncConnection, telegram_id: int, unlocked: bool) -> bool:
-    """Give or remove the Most Repeated add-on. Returns False if the user does not exist. Caller commits."""
-    result = await conn.execute(update(User).where(User.telegram_id == telegram_id)
-                                .values(most_repeated_unlocked=unlocked, updated_at=func.now()))
-    return result.rowcount > 0
+    """Give or remove the Most Repeated add-on. Returns False if the user does not exist. Caller commits.
+    Like Dual Degree it is an add-on to PRO: giving it to a non-PRO user is refused."""
+    user = (await conn.execute(select(User.is_pro, User.is_full_access)
+                               .where(User.telegram_id == telegram_id))).one_or_none()
+    if user is None:
+        return False
+    if unlocked and not (user.is_pro or user.is_full_access):
+        raise _error(status.HTTP_400_BAD_REQUEST, "pro_required",
+                     "Most Repeated is an add-on to PRO. Make the user PRO first.")
+    await conn.execute(update(User).where(User.telegram_id == telegram_id)
+                       .values(most_repeated_unlocked=unlocked, updated_at=func.now()))
+    return True
 
 
 async def admin_stats(conn: AsyncConnection) -> MostRepeatedStats:

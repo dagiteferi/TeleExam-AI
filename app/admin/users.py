@@ -102,6 +102,7 @@ async def get_all_users(
             User.secondary_department_id,
             SecondaryDepartment.name.label("secondary_department_name"),
             User.secondary_department_unlocked,
+            User.most_repeated_unlocked,
             User.invited_by_user_id,
             Inviter.telegram_username.label("invited_by_username"),
             Inviter.first_name.label("invited_by_name"),
@@ -329,6 +330,7 @@ async def get_user_detail(
             User.secondary_department_id,
             SecondaryDepartment.name.label("secondary_department_name"),
             User.secondary_department_unlocked,
+            User.most_repeated_unlocked,
             User.invite_code,
             User.invite_count,
             User.invited_by_user_id,
@@ -621,6 +623,83 @@ async def revoke_dual_degree(
     return PlatformUserResponse(**updated_result.mappings().one())
 
 
+@router.post("/{user_id}/grant-most-repeated", response_model=PlatformUserResponse, dependencies=[Depends(require_permission("view_users"))])
+async def grant_most_repeated(
+    user_id: UUID,
+    conn: AsyncConnection = Depends(get_admin_db),
+) -> PlatformUserResponse:
+    """
+    Opens every Most Repeated topic for a PRO user (same result as an approved add-on payment).
+    The user is notified and their bot menu updates at once.
+    """
+    result = await conn.execute(select(User).where(User.id == user_id))
+    user = result.mappings().one_or_none()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": {"code": "user_not_found", "message": "User not found"}},
+        )
+    if not user["is_pro"] and not user["is_full_access"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Most Repeated is an add-on to PRO. Make the user PRO first, then open Most Repeated.",
+        )
+    if user["most_repeated_unlocked"]:
+        raise HTTPException(status_code=400, detail="Most Repeated is already open for this user.")
+
+    await conn.execute(
+        update(User).where(User.id == user_id)
+        .values(most_repeated_unlocked=True, updated_at=datetime.datetime.utcnow())
+    )
+    await conn.commit()
+
+    await send_telegram_message(
+        user["telegram_id"],
+        f"🔁 <b>Most Repeated Unlocked, {html_name(user)}!</b>\n\n"
+        "An administrator has opened every Most Repeated topic for you.\n"
+        "Tap <b>🔁 Most Repeated</b> in the menu and practise the topics that come again and again.",
+        refresh_menu=True,
+    )
+
+    updated_result = await conn.execute(select(User).where(User.id == user_id))
+    return PlatformUserResponse(**updated_result.mappings().one())
+
+
+@router.post("/{user_id}/revoke-most-repeated", response_model=PlatformUserResponse, dependencies=[Depends(require_permission("view_users"))])
+async def revoke_most_repeated(
+    user_id: UUID,
+    conn: AsyncConnection = Depends(get_admin_db),
+) -> PlatformUserResponse:
+    """Closes the Most Repeated add-on: the user is back to the normal PRO / free topic limits."""
+    result = await conn.execute(select(User).where(User.id == user_id))
+    user = result.mappings().one_or_none()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": {"code": "user_not_found", "message": "User not found"}},
+        )
+    if not user["most_repeated_unlocked"]:
+        raise HTTPException(status_code=400, detail="Most Repeated is not open for this user.")
+
+    await conn.execute(
+        update(User).where(User.id == user_id)
+        .values(most_repeated_unlocked=False, updated_at=datetime.datetime.utcnow())
+    )
+    await conn.commit()
+
+    await send_telegram_message(
+        user["telegram_id"],
+        f"🔁 <b>Most Repeated Closed, {html_name(user)}</b>\n\n"
+        "An administrator has closed the Most Repeated add-on on your account. "
+        "You can still open the top topics of each course for your plan.\n\n"
+        "Contact support if you believe this was a mistake.",
+        refresh_menu=True,
+    )
+
+    updated_result = await conn.execute(select(User).where(User.id == user_id))
+    return PlatformUserResponse(**updated_result.mappings().one())
+
+
 @router.post("/{user_id}/reset-access", response_model=PlatformUserResponse, dependencies=[Depends(require_superadmin)])
 async def reset_user_access(
     user_id: UUID,
@@ -657,6 +736,7 @@ async def reset_user_access(
             secondary_department_id=None,
             secondary_department_unlocked=False,
             active_department_id=None,
+            most_repeated_unlocked=False,
             can_record=False,
             updated_at=datetime.datetime.utcnow(),
         )

@@ -73,6 +73,7 @@ class PlatformUserResponse(BaseModel):
     secondary_department_id: UUID | None = None
     secondary_department_name: str | None = None
     secondary_department_unlocked: bool = False
+    most_repeated_unlocked: bool = False  # Most Repeated add-on (counts only while PRO)
     invited_by_user_id: UUID | None = None
     invited_by_username: str | None = None
     invited_by_name: str | None = None
@@ -125,6 +126,7 @@ class UserDetailResponse(BaseModel):
     secondary_department_id: UUID | None = None
     secondary_department_name: str | None = None
     secondary_department_unlocked: bool = False
+    most_repeated_unlocked: bool = False  # Most Repeated add-on (counts only while PRO)
     invite_code: UUID | None = None
     invite_count: int = 0
     invited_by_user_id: UUID | None = None
