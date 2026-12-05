@@ -13,6 +13,10 @@ Tier = Literal["free", "pro", "all"]
 
 class MostRepeatedRules(BaseModel):
     enabled: bool = Field(default=True, description="Show the Most Repeated menu in the bot.")
+    free_courses: int = Field(default=2, ge=0, le=100,
+                              description="Courses a FREE student can open (the most repeated courses first).")
+    pro_courses: int = Field(default=5, ge=0, le=500,
+                             description="Courses a PRO student can open (without the add-on).")
     free_per_course: int = Field(default=3, ge=0, le=50,
                                  description="Most repeated topics a FREE student can open in each course.")
     pro_per_course: int = Field(default=10, ge=0, le=200,
@@ -24,6 +28,8 @@ class MostRepeatedRules(BaseModel):
 
 class MostRepeatedRulesUpdate(BaseModel):
     enabled: bool | None = None
+    free_courses: int | None = Field(default=None, ge=0, le=100)
+    pro_courses: int | None = Field(default=None, ge=0, le=500)
     free_per_course: int | None = Field(default=None, ge=0, le=50)
     pro_per_course: int | None = Field(default=None, ge=0, le=200)
     addon_price_birr: int | None = Field(default=None, ge=0, le=100000)
@@ -41,10 +47,12 @@ class UnlockOffer(BaseModel):
     pro_price_birr: int | None = None
     addon_price_birr: int
     pro_per_course: int | None = None
+    pro_courses: int | None = None
 
 
 class RepeatedAccessView(BaseModel):
     tier: Tier
+    courses: int | None = Field(description="Courses the student can open; null = all.")
     per_course: int | None = Field(description="Topics the student can open per course; null = all.")
     unlock: UnlockOffer | None = None
 
@@ -53,7 +61,8 @@ class RepeatedCourseItem(BaseModel):
     course_id: UUID
     name: str
     repeated_topics: int = Field(description="Topics asked in 2+ different exams.")
-    open_topics: int = Field(description="How many of them this student can open.")
+    open_topics: int = Field(description="How many of them this student can open (0 when the course is locked).")
+    locked: bool = Field(default=False, description="The whole course is locked for this student's plan.")
 
 
 class RepeatedCoursesResponse(BaseModel):

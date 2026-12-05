@@ -124,30 +124,37 @@ def clear_rules_cache() -> None:
 @dataclass(frozen=True)
 class RepeatedAccess:
     tier: str                    # free | pro | all
-    per_course: int | None       # None = no limit
+    per_course: int | None       # topics per course; None = no limit
+    courses: int | None = None   # courses; None = no limit
 
     def is_open(self, position: int) -> bool:
         """position: 0-based place of the topic in its course's most-repeated list."""
         return self.per_course is None or position < self.per_course
 
+    def course_open(self, position: int) -> bool:
+        """position: 0-based place of the course in the department's course list (most repeated first)."""
+        return self.courses is None or position < self.courses
+
     def view(self, rules: MostRepeatedRules) -> RepeatedAccessView:
         if self.tier == "free":
             unlock = UnlockOffer(next="pro", pro_price_birr=settings.PRO_PRICE_BIRR,
-                                 addon_price_birr=rules.addon_price_birr, pro_per_course=rules.pro_per_course)
+                                 addon_price_birr=rules.addon_price_birr, pro_per_course=rules.pro_per_course,
+                                 pro_courses=rules.pro_courses)
         elif self.tier == "pro":
             unlock = UnlockOffer(next="addon", addon_price_birr=rules.addon_price_birr)
         else:
             unlock = None
-        return RepeatedAccessView(tier=self.tier, per_course=self.per_course, unlock=unlock)
+        return RepeatedAccessView(tier=self.tier, courses=self.courses, per_course=self.per_course, unlock=unlock)
 
 
 def access_for(user: UserAccess | None, rules: MostRepeatedRules) -> RepeatedAccess:
-    """Admin full access or PRO + add-on: everything. PRO: pro_per_course. Everyone else: free_per_course."""
+    """Admin full access or PRO + add-on: everything. PRO: pro_courses x pro_per_course.
+    Everyone else: free_courses x free_per_course."""
     if user and (user.is_full_access or (user.has_pro and user.most_repeated_unlocked)):
-        return RepeatedAccess("all", None)
+        return RepeatedAccess("all", None, None)
     if user and user.has_pro:
-        return RepeatedAccess("pro", rules.pro_per_course)
-    return RepeatedAccess("free", rules.free_per_course)
+        return RepeatedAccess("pro", rules.pro_per_course, rules.pro_courses)
+    return RepeatedAccess("free", rules.free_per_course, rules.free_courses)
 
 
 async def _enabled_rules(conn: AsyncConnection) -> MostRepeatedRules:
@@ -167,19 +174,38 @@ async def student_courses(conn: AsyncConnection, user: UserAccess | None) -> Rep
         raise _error(status.HTTP_400_BAD_REQUEST, "department_required", "Choose your department first.")
     access = access_for(user, rules)
     department = await conn.scalar(select(Department.name).where(Department.id == department_id))
-    rows = (await conn.execute(
+    courses = []
+    for position, r in enumerate(await _department_courses(conn, department_id)):
+        locked = not access.course_open(position)
+        open_topics = 0 if locked else r.repeated if access.per_course is None else min(r.repeated, access.per_course)
+        courses.append(RepeatedCourseItem(course_id=r.id, name=r.name, repeated_topics=r.repeated,
+                                          open_topics=open_topics, locked=locked))
+    return RepeatedCoursesResponse(department_id=department_id, department=department or "",
+                                   courses=courses, access=access.view(rules))
+
+
+async def _department_courses(conn: AsyncConnection, department_id: uuid.UUID) -> list:
+    """The one order of courses (position 0 = most repeated topics). Course locks follow this order."""
+    return (await conn.execute(
         select(Course.id, Course.name, func.count(CommonTopic.id).label("repeated"))
         .join(CommonTopic, CommonTopic.course_id == Course.id)
         .where(Course.department_id == department_id, Course.is_active, IS_REPEATED)
         .group_by(Course.id, Course.name)
-        .order_by(func.count(CommonTopic.id).desc(), Course.name)
+        .order_by(func.count(CommonTopic.id).desc(), Course.name, Course.id)
     )).all()
-    courses = [RepeatedCourseItem(course_id=r.id, name=r.name, repeated_topics=r.repeated,
-                                  open_topics=r.repeated if access.per_course is None
-                                  else min(r.repeated, access.per_course))
-               for r in rows]
-    return RepeatedCoursesResponse(department_id=department_id, department=department or "",
-                                   courses=courses, access=access.view(rules))
+
+
+async def _ensure_course_open(conn: AsyncConnection, access: RepeatedAccess, rules: MostRepeatedRules,
+                              course) -> None:
+    """Raise most_repeated_locked when the whole course is above the student's course limit."""
+    if access.courses is None:
+        return
+    ordered = [c.id for c in await _department_courses(conn, course.department_id)]
+    if course.id not in ordered or not access.course_open(ordered.index(course.id)):
+        offer = access.view(rules).unlock
+        raise _error(status.HTTP_403_FORBIDDEN, "most_repeated_locked",
+                     "Unlock more Most Repeated courses to open this one.",
+                     unlock=offer.model_dump() if offer else None)
 
 
 async def _course_in_department(conn: AsyncConnection, user: UserAccess | None, course_id: uuid.UUID):
@@ -204,6 +230,7 @@ async def student_topics(conn: AsyncConnection, user: UserAccess | None,
     rules = await _enabled_rules(conn)
     course = await _course_in_department(conn, user, course_id)
     access = access_for(user, rules)
+    await _ensure_course_open(conn, access, rules, course)
     items = []
     for position, t in enumerate(await _repeated_topics(conn, course_id)):
         locked = not access.is_open(position)
@@ -224,8 +251,9 @@ async def open_topic_questions(conn: AsyncConnection, user: UserAccess | None,
     topic = (await conn.execute(select(CommonTopic).where(CommonTopic.id == topic_id, IS_REPEATED))).one_or_none()
     if topic is None:
         raise _error(status.HTTP_404_NOT_FOUND, "topic_not_found", "Topic not found.")
-    await _course_in_department(conn, user, topic.course_id)
+    course = await _course_in_department(conn, user, topic.course_id)
     access = access_for(user, rules)
+    await _ensure_course_open(conn, access, rules, course)
     ordered = [t.id for t in await _repeated_topics(conn, topic.course_id)]
     if not access.is_open(ordered.index(topic.id)):
         offer = access.view(rules).unlock

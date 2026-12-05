@@ -4,23 +4,30 @@ from app.schemas.most_repeated import MostRepeatedRules
 from app.services.access_service import UserAccess
 from app.services.most_repeated_service import access_for, distinct_sittings, sitting_name
 
-RULES = MostRepeatedRules(free_per_course=3, pro_per_course=10, addon_price_birr=150)
+RULES = MostRepeatedRules(free_courses=2, pro_courses=5, free_per_course=3, pro_per_course=10, addon_price_birr=150)
 
 
 @pytest.mark.parametrize(
-    "user,tier,per_course",
+    "user,tier,courses,per_course",
     [
-        (None, "free", 3),
-        (UserAccess(), "free", 3),
-        (UserAccess(most_repeated_unlocked=True), "free", 3),             # add-on alone never opens anything
-        (UserAccess(is_pro=True), "pro", 10),
-        (UserAccess(is_pro=True, most_repeated_unlocked=True), "all", None),
-        (UserAccess(is_full_access=True), "all", None),                   # admin full access opens everything
+        (None, "free", 2, 3),
+        (UserAccess(), "free", 2, 3),
+        (UserAccess(most_repeated_unlocked=True), "free", 2, 3),          # add-on alone never opens anything
+        (UserAccess(is_pro=True), "pro", 5, 10),
+        (UserAccess(is_pro=True, most_repeated_unlocked=True), "all", None, None),
+        (UserAccess(is_full_access=True), "all", None, None),             # admin full access opens everything
     ],
 )
-def test_access_tiers(user, tier, per_course):
+def test_access_tiers(user, tier, courses, per_course):
     access = access_for(user, RULES)
-    assert (access.tier, access.per_course) == (tier, per_course)
+    assert (access.tier, access.courses, access.per_course) == (tier, courses, per_course)
+
+
+def test_course_open_counts_from_zero():
+    assert [access_for(None, RULES).course_open(p) for p in range(4)] == [True, True, False, False]
+    assert access_for(UserAccess(is_pro=True), RULES).course_open(4)
+    assert not access_for(UserAccess(is_pro=True), RULES).course_open(5)
+    assert access_for(UserAccess(is_full_access=True), RULES).course_open(10_000)
 
 
 def test_is_open_counts_from_zero():
@@ -32,6 +39,7 @@ def test_is_open_counts_from_zero():
 def test_unlock_offers():
     free = access_for(None, RULES).view(RULES)
     assert free.unlock.next == "pro" and free.unlock.addon_price_birr == 150 and free.unlock.pro_per_course == 10
+    assert free.unlock.pro_courses == 5 and free.courses == 2
     pro = access_for(UserAccess(is_pro=True), RULES).view(RULES)
     assert pro.unlock.next == "addon" and pro.unlock.pro_price_birr is None
     assert access_for(UserAccess(is_full_access=True), RULES).view(RULES).unlock is None

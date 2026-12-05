@@ -85,6 +85,20 @@ async def _world(conn):
     w["t3"] = await topic("Third topic", 3, 2, [await question("2016 sene"), await question("2017 tir")])
     w["single"] = await topic("Asked once", 4, 1, [await question("2017 tir")])
 
+    # A second course with fewer repeated topics: it comes second in the course order.
+    w["c2"] = await _add(conn, Course, department_id=w["d"], code="c2", name="Course C2")
+    old_topic2 = await _add(conn, Topic, course_id=w["c2"], code="general", name="General")
+    q_a = await _add(conn, Question, course_id=w["c2"], topic_id=old_topic2, prompt=f"Q {uuid.uuid4()}",
+                     choice_a="a", choice_b="b", choice_c="c", choice_d="d", correct_choice="A",
+                     content_hash=hashlib.sha256(uuid.uuid4().bytes).digest())
+    q_b = await _add(conn, Question, course_id=w["c2"], topic_id=old_topic2, prompt=f"Q {uuid.uuid4()}",
+                     choice_a="a", choice_b="b", choice_c="c", choice_d="d", correct_choice="A",
+                     content_hash=hashlib.sha256(uuid.uuid4().bytes).digest())
+    w["c2_topic"] = await _add(conn, CommonTopic, department_id=w["d"], course_id=w["c2"], title="C2 topic",
+                               summary="s", question_count=2, exam_count=2, exams=[], rank=1)
+    for q in (q_a, q_b):
+        await conn.execute(insert(CommonTopicQuestion).values(topic_id=w["c2_topic"], question_id=q))
+
     async def student(**flags):
         tg = int(uuid.uuid4().int % 10**12)
         await _add(conn, User, telegram_id=tg, invite_code=uuid.uuid4(), department_id=flags.pop("dept", w["d"]),
@@ -95,16 +109,19 @@ async def _world(conn):
     w["pro"] = await student(is_pro=True)
     w["all"] = await student(is_pro=True, most_repeated_unlocked=True)
     w["other"] = await student(dept=w["e"])
-    await mr.update_rules(conn, MostRepeatedRules(free_per_course=1, pro_per_course=2, addon_price_birr=150))
+    await mr.update_rules(conn, MostRepeatedRules(free_courses=1, pro_courses=2, free_per_course=1, pro_per_course=2,
+                                                  addon_price_birr=150))
     return w
 
 
 async def test_courses_and_topics_follow_the_plan(conn):
     w = await _world(conn)
     courses = await mr.student_courses(conn, w["free"])
-    mine = [c for c in courses.courses if c.course_id == w["c"]]
-    assert [(c.repeated_topics, c.open_topics) for c in mine] == [(3, 1)]
-    assert courses.department == "Dept D" and courses.access.tier == "free"
+    assert [(c.name, c.repeated_topics, c.open_topics, c.locked) for c in courses.courses] == [
+        ("Course C", 3, 1, False), ("Course C2", 1, 0, True)]                # free: 1 course open
+    assert courses.department == "Dept D" and courses.access.tier == "free" and courses.access.courses == 1
+    pro_courses = await mr.student_courses(conn, w["pro"])
+    assert [c.locked for c in pro_courses.courses] == [False, False]      # PRO: 2 courses open
 
     free = await mr.student_topics(conn, w["free"], w["c"])
     assert [(t.title, t.locked) for t in free.topics] == [("Top topic", False), (None, True), (None, True)]
@@ -174,7 +191,7 @@ async def test_admin_hide_unlock_and_stats(conn):
     listed = await mr.admin_list_topics(conn, course_id=w["c"], repeated_only=False)
     assert {t.title for t in listed} == {"Renamed", "Second topic", "Third topic", "Asked once"}
     stats = await mr.admin_stats(conn)
-    assert stats.hidden_topics >= 1 and stats.by_department.get("Dept D") == 2
+    assert stats.hidden_topics >= 1 and stats.by_department.get("Dept D") == 3   # Second, Third + C2 topic
 
 
 async def test_addon_can_only_be_given_to_pro(conn):
@@ -184,3 +201,18 @@ async def test_addon_can_only_be_given_to_pro(conn):
         await mr.admin_set_unlock(conn, free_tg, True)
     assert err.value.detail["error"]["code"] == "pro_required"
     assert await mr.admin_set_unlock(conn, free_tg, False)                 # removing is always allowed
+
+
+async def test_locked_course_blocks_topics_and_practice(conn):
+    w = await _world(conn)
+    for call in (mr.student_topics(conn, w["free"], w["c2"]), mr.open_topic_questions(conn, w["free"], w["c2_topic"])):
+        with pytest.raises(HTTPException) as err:
+            await call
+        assert err.value.detail["error"]["code"] == "most_repeated_locked"
+        assert err.value.detail["error"]["unlock"]["next"] == "pro"
+    assert (await mr.open_topic_questions(conn, w["pro"], w["c2_topic"]))[0] == "C2 topic"
+    await mr.update_rules(conn, MostRepeatedRulesUpdate(pro_courses=1))
+    with pytest.raises(HTTPException) as err:
+        await mr.student_topics(conn, w["pro"], w["c2"])
+    assert err.value.detail["error"]["unlock"]["next"] == "addon"         # PRO is told about the add-on
+    assert (await mr.student_topics(conn, w["all"], w["c2"])).topics[0].title == "C2 topic"
