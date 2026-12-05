@@ -22,6 +22,7 @@ class UserService:
             User.department_id,
             User.secondary_department_id,
             User.secondary_department_unlocked,
+            User.most_repeated_unlocked,
             User.active_department_id,
             User.can_record,
         ).where(User.telegram_id == telegram_id)
@@ -62,6 +63,7 @@ class UserService:
                 User.department_id,
                 User.secondary_department_id,
                 User.secondary_department_unlocked,
+            User.most_repeated_unlocked,
                 User.active_department_id,
                 User.can_record,
             )

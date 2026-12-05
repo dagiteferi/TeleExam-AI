@@ -18,6 +18,7 @@ class UserAccess:
     secondary_department_id: uuid.UUID | None = None
     secondary_department_unlocked: bool = False
     active_department_id: uuid.UUID | None = None
+    most_repeated_unlocked: bool = False
 
     @property
     def has_pro(self) -> bool:
@@ -68,6 +69,7 @@ _ACCESS_COLUMNS = (
     User.secondary_department_id,
     User.secondary_department_unlocked,
     User.active_department_id,
+    User.most_repeated_unlocked,
 )
 
 
@@ -98,4 +100,5 @@ class AccessService:
             secondary_department_id=row.secondary_department_id,
             secondary_department_unlocked=bool(row.secondary_department_unlocked),
             active_department_id=row.active_department_id,
+            most_repeated_unlocked=bool(getattr(row, "most_repeated_unlocked", False)),
         )

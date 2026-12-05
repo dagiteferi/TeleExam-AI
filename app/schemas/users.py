@@ -40,6 +40,8 @@ class UserResponse(BaseModel):
     secondary_department_unlocked: bool = False
     # True when the second department is usable (PRO + approved dual fee, or full access)
     has_dual_access: bool = False
+    # True when every Most Repeated topic is open (PRO + approved add-on, or full access)
+    most_repeated_unlocked: bool = False
     # Department currently being studied (the main one unless switched)
     active_department_id: UUID | None = None
     active_department_name: str | None = None

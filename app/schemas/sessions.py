@@ -22,6 +22,8 @@ class StartSessionRequest(BaseModel):
     review_mistakes: bool = False
     # With review_mistakes: retry just this one wrong question ("Try again" in the mistakes viewer)
     review_question_id: UUID | None = None
+    # Practice only: the questions of one Most Repeated topic (common_topics.id)
+    common_topic_id: UUID | None = None
 
 
 class StartSessionResponse(BaseModel):

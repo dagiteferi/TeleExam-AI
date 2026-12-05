@@ -21,6 +21,8 @@ from app.schemas.payment import (
     PaymentRequestResponse,
 )
 from app.core.config import settings
+from app.schemas.most_repeated import MostRepeatedRules
+from app.services import most_repeated_service as most_repeated
 from app.db.supabase import get_supabase
 from app.services.payment_events import log_payment_event, recently_logged
 
@@ -29,7 +31,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/payments")
 
 RECEIPTS_BUCKET = "payment-receipts"
-VALID_PAYMENT_KINDS = {"pro", "dual_department"}
+VALID_PAYMENT_KINDS = {"pro", "dual_department", most_repeated.ADDON_KIND}
 
 
 @router.get("/banks", response_model=list[BankAccountResponse])
@@ -67,11 +69,22 @@ async def _get_user(conn: AsyncConnection, tg_id: int):
     return user
 
 
-def _eligibility_error(user, kind: str) -> str | None:
+def _eligibility_error(user, kind: str, rules: MostRepeatedRules) -> str | None:
     """Why this user cannot pay for `kind` right now, or None if they can."""
     if kind == "pro":
         if user["is_pro"]:
             return "You are already PRO."
+        return None
+    if kind == most_repeated.ADDON_KIND:
+        if not rules.enabled:
+            return "Most Repeated is not available right now."
+        if user.get("is_full_access") or user.get("most_repeated_unlocked"):
+            return "Every Most Repeated topic is already open for you."
+        if not user["is_pro"]:
+            return (
+                f"Upgrade to PRO for {settings.PRO_PRICE_BIRR} Birr before paying "
+                f"{rules.addon_price_birr} Birr to unlock every Most Repeated topic."
+            )
         return None
     if not user["is_pro"] and not user.get("is_full_access"):
         return (
@@ -149,7 +162,7 @@ async def check_can_upload(
     kind = _normalize_kind(body.kind)
     user = await _get_user(conn, tg_id)
 
-    error = _eligibility_error(user, kind)
+    error = _eligibility_error(user, kind, await most_repeated.get_rules(conn))
     if error:
         return PaymentCheckResponse(status="not_allowed", message=error)
 
@@ -242,7 +255,7 @@ async def submit_payment_request(
 
     # 1. Verify user and every rule that doesn't need the image, before touching storage
     user = await _get_user(conn, tg_id)
-    error = _eligibility_error(user, kind)
+    error = _eligibility_error(user, kind, await most_repeated.get_rules(conn))
     if error:
         status_code = 403 if "Upgrade to PRO" in error else 400
         raise HTTPException(status_code=status_code, detail=error)

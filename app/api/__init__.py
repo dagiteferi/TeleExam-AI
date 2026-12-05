@@ -14,6 +14,7 @@ from app.api.bookmarks import router as bookmarks_router
 from app.api.payments import router as payments_router
 from app.api.announcements import router as announcements_router
 from app.api.promo_referral import router as promo_referral_router
+from app.api.most_repeated import router as most_repeated_router
 
 # Authenticated API (Requires Bot Headers)
 api_router = APIRouter(
@@ -30,6 +31,7 @@ api_router.include_router(bookmarks_router, tags=["bookmarks"])
 api_router.include_router(payments_router, tags=["payments"])
 api_router.include_router(announcements_router, tags=["announcements"])
 api_router.include_router(promo_referral_router, tags=["promo-referral"])
+api_router.include_router(most_repeated_router, tags=["most-repeated"])
 
 # Public API (No Bot Headers)
 public_api_router = APIRouter(prefix="/api")

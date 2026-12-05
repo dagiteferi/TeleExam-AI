@@ -31,7 +31,7 @@ class PaymentRequestResponse(BaseModel):
     screenshot_url: str
     status: str
     rejection_reason: Optional[str] = None
-    kind: str = "pro"  # "pro" or "dual_department"
+    kind: str = "pro"  # "pro", "dual_department" or "most_repeated" (Most Repeated add-on)
     target_department_id: Optional[UUID] = None
     # Filled in for the admin list so a dual payment is easy to tell apart
     target_department_name: Optional[str] = None

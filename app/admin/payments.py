@@ -15,6 +15,7 @@ from sqlalchemy import select, update, func
 from app.admin.deps import require_superadmin, get_admin_db
 from app.db.postgres import db_conn
 from app.core.config import settings
+from app.services import most_repeated_service as most_repeated
 from app.models.bank_account import BankAccount
 from app.models.department import Department
 from app.models.payment_request import PaymentRequest
@@ -201,8 +202,12 @@ async def delete_payment_request(
     return {"message": "Payment request deleted", "image_deleted": image_deleted}
 
 
-def _amount_birr(kind: str | None) -> int:
-    return settings.DUAL_DEPT_PRICE_BIRR if kind == "dual_department" else settings.PRO_PRICE_BIRR
+def _amount_birr(kind: str | None, addon_price_birr: int) -> int:
+    if kind == "dual_department":
+        return settings.DUAL_DEPT_PRICE_BIRR
+    if kind == most_repeated.ADDON_KIND:
+        return addon_price_birr
+    return settings.PRO_PRICE_BIRR
 
 
 async def _with_labels(conn: AsyncConnection, requests) -> list[PaymentRequestResponse]:
@@ -228,11 +233,12 @@ async def _with_labels(conn: AsyncConnection, requests) -> list[PaymentRequestRe
                 attempts = {row[0]: row[1] for row in rows}
         except Exception as e:  # events table missing (migration not run yet): show the list anyway
             logger.warning("Could not count blocked payment attempts", error=str(e))
+    addon_price_birr = (await most_repeated.get_rules(conn)).addon_price_birr
     return [
         PaymentRequestResponse(
             **r,
             target_department_name=names.get(r.get("target_department_id")),
-            amount_birr=_amount_birr(r.get("kind")),
+            amount_birr=_amount_birr(r.get("kind"), addon_price_birr),
             blocked_attempts=attempts.get(r["id"], 0),
         )
         for r in requests
@@ -275,6 +281,18 @@ async def approve_payment_request(
             raise HTTPException(status_code=400, detail="This Dual Degree payment has no second department selected.")
         if target_department_id == user["department_id"]:
             raise HTTPException(status_code=400, detail="The second department is the same as the user's main department.")
+    elif kind == most_repeated.ADDON_KIND:
+        # The Most Repeated add-on is also only an add-on: it must never stand in for the PRO payment.
+        if not user["is_pro"] and not user["is_full_access"]:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "This is a Most Repeated add-on payment and cannot make the user PRO. "
+                    f"The user is not PRO yet: approve their {settings.PRO_PRICE_BIRR} Birr PRO payment first, or reject this one."
+                ),
+            )
+        if user["most_repeated_unlocked"]:
+            raise HTTPException(status_code=400, detail="Most Repeated is already unlocked for this user. Reject it instead.")
     elif user["is_pro"]:
         raise HTTPException(
             status_code=400,
@@ -305,6 +323,10 @@ async def approve_payment_request(
                 updated_at=now,
             )
         )
+    elif kind == most_repeated.ADDON_KIND:
+        await conn.execute(
+            update(User).where(User.id == user_id).values(most_repeated_unlocked=True, updated_at=now)
+        )
     else:
         await conn.execute(update(User).where(User.id == user_id).values(is_pro=True, updated_at=now))
 
@@ -321,6 +343,13 @@ async def approve_payment_request(
             f"Your second department <b>{html.escape((dept_name or '').title())}</b> is now fully unlocked — "
             "exams, practice, progress and AI study plans.\n\n"
             "Tap <b>🔄 Switch Department</b> in the menu to move between your departments. Happy studying! 🎉"
+        )
+    elif kind == most_repeated.ADDON_KIND:
+        notify_text = (
+            f"🔁 <b>Most Repeated Unlocked!</b>\n\n"
+            f"Congratulations {name}, your payment was verified.\n"
+            "Every most repeated topic of your courses is now open — practise the questions "
+            "that come again and again. Good luck! 🎉"
         )
     else:
         notify_text = (
@@ -371,7 +400,8 @@ async def reject_payment_request(
     name = html_name(user)
     reason_msg = f"Reason: <i>{html.escape(reason)}</i>\n\n" if reason else ""
 
-    title = "Dual Degree Payment Rejected" if pr.get("kind") == "dual_department" else "Payment Rejected"
+    title = {"dual_department": "Dual Degree Payment Rejected",
+             most_repeated.ADDON_KIND: "Most Repeated Payment Rejected"}.get(pr.get("kind"), "Payment Rejected")
     await send_telegram_message(
         user["telegram_id"],
         f"❌ <b>{title}</b>\n\n"

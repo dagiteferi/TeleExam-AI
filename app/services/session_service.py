@@ -64,6 +64,8 @@ class SessionService:
                 and session_data.get("review_mistakes") == "1"
                 and session_data.get("review_question_id", "") == str(request.review_question_id or "")
             )
+        if request.common_topic_id or session_data.get("common_topic_id"):
+            return session_data.get("common_topic_id", "") == str(request.common_topic_id or "")
         if request.past_exam_id:
             return session_data.get("past_exam_id") == str(request.past_exam_id)
         if request.topic_id:
@@ -318,6 +320,21 @@ class SessionService:
             session_ttl_seconds = settings.DEFAULT_PRACTICE_TTL_SECONDS
             deadline_ts = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=total_questions * 90)).timestamp()
 
+        elif request.mode == "practice" and request.common_topic_id:
+            # Most Repeated: practise one repeated topic. The service checks the menu is on, the topic
+            # is in the student's department and within their free / PRO / add-on limit.
+            from app.services import most_repeated_service
+            if access is None:
+                access = await AccessService.get_by_user_id(conn, user_id)
+            topic_title, question_ids = await most_repeated_service.open_topic_questions(
+                conn, access, request.common_topic_id)
+            rng = random.Random(seed)
+            rng.shuffle(question_ids)
+            total_questions = len(question_ids)
+            title = f"🔁 {topic_title}"
+            session_ttl_seconds = settings.DEFAULT_PRACTICE_TTL_SECONDS
+            deadline_ts = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=total_questions * 90)).timestamp()
+
         elif request.mode == "practice":
             if access is None:
                 access = await AccessService.get_by_user_id(conn, user_id)
@@ -475,6 +492,7 @@ class SessionService:
             "mode": request.mode,
             "course_id": str(request.course_id) if request.course_id else "",
             "topic_id": str(request.topic_id) if request.topic_id else "",
+            "common_topic_id": str(request.common_topic_id) if request.common_topic_id else "",
             "past_exam_id": str(request.past_exam_id) if request.past_exam_id else "",
             "exam_template_id": str(request.exam_template_id) if request.exam_template_id else None,
             "deadline_ts": deadline_ts,
