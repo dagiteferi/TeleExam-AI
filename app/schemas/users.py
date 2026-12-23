@@ -13,6 +13,8 @@ class UserUpsertRequest(BaseModel):
     first_name: str | None = None
     last_name: str | None = None
     ref_code: UUID | None = None
+    # The code of the promo link the user started from; a new user gets its offer
+    promo_code: str | None = Field(default=None, max_length=32)
     department_id: UUID | None = None
 
 
@@ -42,6 +44,8 @@ class UserResponse(BaseModel):
     has_dual_access: bool = False
     # True when every Most Repeated topic is open (PRO + approved add-on, or full access)
     most_repeated_unlocked: bool = False
+    # Set while the user may buy their promo link's offer: PRO + Most Repeated for this price
+    promo_offer_price_birr: int | None = None
     # Department currently being studied (the main one unless switched)
     active_department_id: UUID | None = None
     active_department_name: str | None = None

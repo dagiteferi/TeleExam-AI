@@ -16,6 +16,9 @@ def _generate_code() -> str:
     return secrets.token_urlsafe(6)[:8]
 
 
+DEFAULT_OFFER_PRICE_BIRR = 500
+
+
 class PromoReferral(Base):
     __tablename__ = "promo_referrals"
 
@@ -30,6 +33,8 @@ class PromoReferral(Base):
             "Exit Exam preparation more effective with TeleExamAI!"
         ),
     )
+    # The link's offer: this price buys PRO + Most Repeated together. NULL = a welcome message only.
+    offer_price_birr = Column(Integer, nullable=True, default=DEFAULT_OFFER_PRICE_BIRR, server_default="500")
     is_active = Column(Boolean, nullable=False, default=True)
     click_count = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime(timezone=True), nullable=False, default=datetime.datetime.now)

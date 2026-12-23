@@ -51,6 +51,11 @@ async def create_promo_referral(
         else:
             hello = html.escape(created.referrer_name or "there")
         link = created.bot_link
+        offer_line = (
+            f"💎 New students who join through your link get <b>PRO + Most Repeated for "
+            f"{created.offer_price_birr} Birr</b>.\n\n"
+            if created.offer_price_birr else ""
+        )
         await send_telegram_message(
             created.referrer_telegram_id,
             "🎉 <b>Your Special Referral Link Is Ready!</b>\n"
@@ -60,6 +65,7 @@ async def create_promo_referral(
             "Share your personal referral link with friends, classmates, and student communities.\n\n"
             "Anyone who joins TeleExamAI through your link will receive a special welcome message "
             "and information about your exclusive offer.\n\n"
+            f"{offer_line}"
             "🔗 <b>Your Referral Link:</b>\n"
             f"{html.escape(link)}\n\n"
             "📊 You can track the students who join through your referral campaign.\n\n"

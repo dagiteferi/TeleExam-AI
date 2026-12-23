@@ -23,6 +23,7 @@ from app.schemas.payment import (
 from app.core.config import settings
 from app.schemas.most_repeated import MostRepeatedRules
 from app.services import most_repeated_service as most_repeated
+from app.services.promo_referral_service import OFFER_KIND, PromoReferralService
 from app.db.supabase import get_supabase
 from app.services.payment_events import log_payment_event, recently_logged
 
@@ -31,7 +32,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/payments")
 
 RECEIPTS_BUCKET = "payment-receipts"
-VALID_PAYMENT_KINDS = {"pro", "dual_department", most_repeated.ADDON_KIND}
+VALID_PAYMENT_KINDS = {"pro", "dual_department", most_repeated.ADDON_KIND, OFFER_KIND}
 
 
 @router.get("/banks", response_model=list[BankAccountResponse])
@@ -69,8 +70,14 @@ async def _get_user(conn: AsyncConnection, tg_id: int):
     return user
 
 
-def _eligibility_error(user, kind: str, rules: MostRepeatedRules) -> str | None:
+def _eligibility_error(user, kind: str, rules: MostRepeatedRules, offer_price: int | None = None) -> str | None:
     """Why this user cannot pay for `kind` right now, or None if they can."""
+    if kind == OFFER_KIND:
+        if user["is_pro"] or user.get("is_full_access"):
+            return "You are already PRO."
+        if offer_price is None:
+            return "This special offer is not available for your account."
+        return None
     if kind == "pro":
         if user["is_pro"]:
             return "You are already PRO."
@@ -162,7 +169,8 @@ async def check_can_upload(
     kind = _normalize_kind(body.kind)
     user = await _get_user(conn, tg_id)
 
-    error = _eligibility_error(user, kind, await most_repeated.get_rules(conn))
+    offer_price = await PromoReferralService.offer_price_for(conn, user)
+    error = _eligibility_error(user, kind, await most_repeated.get_rules(conn), offer_price)
     if error:
         return PaymentCheckResponse(status="not_allowed", message=error)
 
@@ -255,7 +263,8 @@ async def submit_payment_request(
 
     # 1. Verify user and every rule that doesn't need the image, before touching storage
     user = await _get_user(conn, tg_id)
-    error = _eligibility_error(user, kind, await most_repeated.get_rules(conn))
+    offer_price = await PromoReferralService.offer_price_for(conn, user)
+    error = _eligibility_error(user, kind, await most_repeated.get_rules(conn), offer_price)
     if error:
         status_code = 403 if "Upgrade to PRO" in error else 400
         raise HTTPException(status_code=status_code, detail=error)
@@ -332,6 +341,7 @@ async def submit_payment_request(
             status="pending",
             kind=kind,
             target_department_id=target_department_id,
+            amount_birr=offer_price if kind == OFFER_KIND else None,
             created_at=now,
             updated_at=now,
         )

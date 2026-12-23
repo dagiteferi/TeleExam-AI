@@ -16,6 +16,7 @@ from app.admin.deps import require_superadmin, get_admin_db
 from app.db.postgres import db_conn
 from app.core.config import settings
 from app.services import most_repeated_service as most_repeated
+from app.services.promo_referral_service import OFFER_KIND
 from app.models.bank_account import BankAccount
 from app.models.department import Department
 from app.models.payment_request import PaymentRequest
@@ -202,7 +203,9 @@ async def delete_payment_request(
     return {"message": "Payment request deleted", "image_deleted": image_deleted}
 
 
-def _amount_birr(kind: str | None, addon_price_birr: int) -> int:
+def _amount_birr(kind: str | None, addon_price_birr: int, shown_price: int | None = None) -> int:
+    if shown_price is not None:  # a promo offer: the price the user was shown when they paid
+        return shown_price
     if kind == "dual_department":
         return settings.DUAL_DEPT_PRICE_BIRR
     if kind == most_repeated.ADDON_KIND:
@@ -235,12 +238,12 @@ async def _with_labels(conn: AsyncConnection, requests) -> list[PaymentRequestRe
             logger.warning("Could not count blocked payment attempts", error=str(e))
     addon_price_birr = (await most_repeated.get_rules(conn)).addon_price_birr
     return [
-        PaymentRequestResponse(
+        PaymentRequestResponse(**{
             **r,
-            target_department_name=names.get(r.get("target_department_id")),
-            amount_birr=_amount_birr(r.get("kind"), addon_price_birr),
-            blocked_attempts=attempts.get(r["id"], 0),
-        )
+            "target_department_name": names.get(r.get("target_department_id")),
+            "amount_birr": _amount_birr(r.get("kind"), addon_price_birr, r.get("amount_birr")),
+            "blocked_attempts": attempts.get(r["id"], 0),
+        })
         for r in requests
     ]
 
@@ -293,6 +296,12 @@ async def approve_payment_request(
             )
         if user["most_repeated_unlocked"]:
             raise HTTPException(status_code=400, detail="Most Repeated is already unlocked for this user. Reject it instead.")
+    elif kind == OFFER_KIND:
+        if user["is_pro"]:
+            raise HTTPException(
+                status_code=400,
+                detail="The user is already PRO, so this promo offer payment is probably a duplicate. Reject it instead.",
+            )
     elif user["is_pro"]:
         raise HTTPException(
             status_code=400,
@@ -327,6 +336,11 @@ async def approve_payment_request(
         await conn.execute(
             update(User).where(User.id == user_id).values(most_repeated_unlocked=True, updated_at=now)
         )
+    elif kind == OFFER_KIND:
+        # The promo offer buys both together
+        await conn.execute(
+            update(User).where(User.id == user_id).values(is_pro=True, most_repeated_unlocked=True, updated_at=now)
+        )
     else:
         await conn.execute(update(User).where(User.id == user_id).values(is_pro=True, updated_at=now))
 
@@ -343,6 +357,15 @@ async def approve_payment_request(
             f"Your second department <b>{html.escape((dept_name or '').title())}</b> is now fully unlocked — "
             "exams, practice, progress and AI study plans.\n\n"
             "Tap <b>🔄 Switch Department</b> in the menu to move between your departments. Happy studying! 🎉"
+        )
+    elif kind == OFFER_KIND:
+        notify_text = (
+            f"🎁 <b>Special Offer Payment Approved!</b>\n\n"
+            f"Congratulations {name}, your payment was verified.\n"
+            "Your account is now <b>PRO</b> and every <b>Most Repeated</b> topic is open:\n"
+            "• Unlimited AI Tutor, all exams and study plans\n"
+            "• The questions that come again and again\n\n"
+            "Happy studying! 🎉"
         )
     elif kind == most_repeated.ADDON_KIND:
         notify_text = (
@@ -401,7 +424,8 @@ async def reject_payment_request(
     reason_msg = f"Reason: <i>{html.escape(reason)}</i>\n\n" if reason else ""
 
     title = {"dual_department": "Dual Degree Payment Rejected",
-             most_repeated.ADDON_KIND: "Most Repeated Payment Rejected"}.get(pr.get("kind"), "Payment Rejected")
+             most_repeated.ADDON_KIND: "Most Repeated Payment Rejected",
+             OFFER_KIND: "Special Offer Payment Rejected"}.get(pr.get("kind"), "Payment Rejected")
     await send_telegram_message(
         user["telegram_id"],
         f"❌ <b>{title}</b>\n\n"

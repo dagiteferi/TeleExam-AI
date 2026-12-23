@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime
 import uuid
 
-from sqlalchemy import Column, DateTime, String, Text, ForeignKey
+from sqlalchemy import Column, DateTime, Integer, String, Text, ForeignKey
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
@@ -21,6 +21,8 @@ class PaymentRequest(Base):
     rejection_reason = Column(Text, nullable=True)  # shown to the user when rejected
     kind = Column(String(50), nullable=False, default="pro")  # pro, dual_department
     target_department_id = Column(UUID(as_uuid=True), ForeignKey("departments.id"), nullable=True)
+    # The price the user was shown, when it is not a fixed setting (a promo offer)
+    amount_birr = Column(Integer, nullable=True)
 
     # Track which admin approved or rejected it
     admin_id = Column(UUID(as_uuid=True), ForeignKey("admin_users.id"), nullable=True)

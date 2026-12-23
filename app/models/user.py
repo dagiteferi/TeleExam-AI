@@ -43,6 +43,8 @@ class User(Base):
     active_department_id = Column(UUID(as_uuid=True), ForeignKey("departments.id"), nullable=True)
     # Most Repeated add-on: opens every repeated topic; only counts while the student is PRO.
     most_repeated_unlocked = Column(Boolean, nullable=False, default=False, server_default="false")
+    # The promo link a new user joined through: it entitles them to that link's offer.
+    promo_referral_id = Column(UUID(as_uuid=True), ForeignKey("promo_referrals.id", ondelete="SET NULL"), nullable=True)
 
     created_at = Column(DateTime(timezone=True), nullable=False, default=datetime.datetime.now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=datetime.datetime.now, onupdate=datetime.datetime.now) # Added onupdate

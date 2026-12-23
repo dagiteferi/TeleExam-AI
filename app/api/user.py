@@ -14,6 +14,7 @@ from app.models.department import Department
 from app.models.user import User
 from app.schemas.users import ActiveDepartmentRequest, DualDepartmentRequest, UserResponse, UserUpsertRequest
 from app.services.access_service import AccessService
+from app.services.promo_referral_service import PromoReferralService
 from app.services.user_service import UserService
 
 router = APIRouter(prefix="/users")
@@ -49,6 +50,7 @@ async def build_user_response(conn: AsyncConnection, user) -> UserResponse:
         can_record=bool(getattr(user, "can_record", False)),
         active_department_id=active_id,
         active_department_name=names.get(active_id),
+        promo_offer_price_birr=await PromoReferralService.offer_price_for(conn, user),
     )
 
 

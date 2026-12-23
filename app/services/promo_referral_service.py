@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.models.payment_request import PaymentRequest
 from app.models.promo_referral import PromoReferral, _generate_code
 from app.models.user import User
 from app.schemas.promo_referral import (
@@ -15,6 +17,7 @@ from app.schemas.promo_referral import (
 )
 
 BOT_USERNAME = "TeleExamAI_bot"
+OFFER_KIND = "promo_offer"  # payment_requests.kind: the promo price buys PRO + Most Repeated
 
 
 def _display_name(first_name: str | None, last_name: str | None) -> str:
@@ -29,6 +32,7 @@ def _joined_select():
         PromoReferral.user_id,
         PromoReferral.code,
         PromoReferral.welcome_message,
+        PromoReferral.offer_price_birr,
         PromoReferral.is_active,
         PromoReferral.click_count,
         PromoReferral.created_at,
@@ -41,7 +45,7 @@ def _joined_select():
     ).join(User, PromoReferral.user_id == User.id)
 
 
-def _to_response(row) -> PromoReferralResponse:
+def _to_response(row, joined_count: int = 0, paid_count: int = 0) -> PromoReferralResponse:
     return PromoReferralResponse(
         id=row.id,
         user_id=row.user_id,
@@ -51,8 +55,11 @@ def _to_response(row) -> PromoReferralResponse:
         code=row.code,
         bot_link=f"https://t.me/{BOT_USERNAME}?start=promo_{row.code}",
         welcome_message=row.welcome_message,
+        offer_price_birr=row.offer_price_birr,
         is_active=row.is_active,
         click_count=row.click_count,
+        joined_count=joined_count,
+        paid_count=paid_count,
         created_at=row.created_at.isoformat() if row.created_at else None,
         updated_at=row.updated_at.isoformat() if row.updated_at else None,
     )
@@ -63,7 +70,20 @@ class PromoReferralService:
     @staticmethod
     async def list_all(conn: AsyncConnection) -> list[PromoReferralResponse]:
         result = await conn.execute(_joined_select().order_by(PromoReferral.created_at.desc()))
-        return [_to_response(row) for row in result]
+        rows = result.all()
+        joined = dict((await conn.execute(
+            select(User.promo_referral_id, func.count())
+            .where(User.promo_referral_id.is_not(None))
+            .group_by(User.promo_referral_id)
+        )).all())
+        paid = dict((await conn.execute(
+            select(User.promo_referral_id, func.count(func.distinct(User.id)))
+            .join(PaymentRequest, PaymentRequest.user_id == User.id)
+            .where(User.promo_referral_id.is_not(None),
+                   PaymentRequest.kind == OFFER_KIND, PaymentRequest.status == "approved")
+            .group_by(User.promo_referral_id)
+        )).all())
+        return [_to_response(row, joined.get(row.id, 0), paid.get(row.id, 0)) for row in rows]
 
     @staticmethod
     async def create(conn: AsyncConnection, body: PromoReferralCreate) -> PromoReferralResponse:
@@ -92,6 +112,7 @@ class PromoReferralService:
                 user_id=body.user_id,
                 code=_generate_code(),
                 welcome_message=body.welcome_message,
+                offer_price_birr=body.offer_price_birr,
                 created_at=now,
                 updated_at=now,
             )
@@ -150,7 +171,37 @@ class PromoReferralService:
             referrer_username=row.telegram_username,
             welcome_message=row.welcome_message,
             ref_code=str(row.invite_code),
+            offer_price_birr=row.offer_price_birr,
             is_active=row.is_active,
+        )
+
+    @staticmethod
+    async def attach_new_user(conn: AsyncConnection, user_id: UUID, code: str) -> None:
+        """Records the promo link a new user joined through, so they can buy its offer.
+        The link's own owner never gets their own offer. Does not commit."""
+        promo = (await conn.execute(
+            select(PromoReferral.id, PromoReferral.user_id)
+            .where(PromoReferral.code == code, PromoReferral.is_active == True)
+        )).one_or_none()
+        if not promo or promo.user_id == user_id:
+            return
+        await conn.execute(
+            update(User)
+            .where(User.id == user_id, User.promo_referral_id.is_(None))
+            .values(promo_referral_id=promo.id)
+        )
+
+    @staticmethod
+    async def offer_price_for(conn: AsyncConnection, user) -> int | None:
+        """The price this user may pay for PRO + Most Repeated now, or None.
+        `user` needs promo_referral_id, is_pro and is_full_access."""
+        get = user.get if isinstance(user, Mapping) else (lambda key: getattr(user, key, None))
+        promo_id = get("promo_referral_id")
+        if not promo_id or get("is_pro") or get("is_full_access"):
+            return None
+        return await conn.scalar(
+            select(PromoReferral.offer_price_birr)
+            .where(PromoReferral.id == promo_id, PromoReferral.is_active == True)
         )
 
     @staticmethod
